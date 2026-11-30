@@ -221,7 +221,7 @@ async def broadcast_send(msg: Message, bot: Bot):
     total = len(users)
     if total == 0:
         await clear_state(msg.from_user.id)
-        return await msg.answer("❌ কোনো ইউজার পাওয়া যায়নি।", reply_markup=admin_panel_kb())
+        return await msg.answer("❌ কোনো ইউজার পাওয়া যায়নি।", reply_markup=admin_panel_kb())
 
     status_msg = await msg.answer(f"⏳ Broadcasting started to {total} users...")
     success, failed = 0, 0
@@ -243,26 +243,37 @@ async def fs_add(cb: CallbackQuery):
     await set_state(cb.from_user.id, "ADD_FS_WAITING_MSG")
     await cb.message.edit_text("📢 <b>Add Force Sub</b>\n\nChannel/GC থেকে <b>১টা message forward</b> করো bot-কে:\n(অথবা @username দাও)", reply_markup=cancel_kb())
 
-@router.message(F.text.startswith("@") | F.text.startswith("https://t.me/") | F.forward_from_chat)
+# Filter removed, will catch anything admin sends
+@router.message()
 async def fs_receive_chat(msg: Message, bot: Bot):
     if not is_admin(msg.from_user.id): return
     state, _ = await get_state(msg.from_user.id)
     if state != "ADD_FS_WAITING_MSG": return
 
     chat_id, chat_type, title, username, invite_link = None, None, None, None, None
+    
     if msg.forward_from_chat:
         fc = msg.forward_from_chat
         chat_id = fc.id
         chat_type = "channel" if fc.type == "channel" else "group"
         title = fc.title
         username = fc.username
-    else:
+    elif msg.text:
         text = msg.text.strip()
-        uname = text.split("/")[-1].lstrip("@")
+        if text.startswith("@"):
+            uname = text[1:]
+        elif "t.me/" in text:
+            uname = text.split("/")[-1]
+        else:
+            return await msg.answer("❌ ফরওয়ার্ড করো অথবা @username দাও।")
+            
         try:
             chat = await bot.get_chat(f"@{uname}")
             chat_id, chat_type, title, username = chat.id, "channel" if chat.type == "channel" else "group", chat.title, chat.username
-        except Exception: return await msg.answer("❌ Chat পাওয়া যায়নি। আবার চেষ্টা করো।")
+        except Exception: 
+            return await msg.answer("❌ Chat পাওয়া যায়নি।")
+    else:
+        return await msg.answer("❌ শুধু মেসেজ ফরওয়ার্ড করো অথবা @username দাও।")
 
     try:
         me = await bot.get_chat_member(chat_id, (await bot.me()).id)
@@ -285,7 +296,7 @@ async def fs_mode(cb: CallbackQuery):
     await set_state(cb.from_user.id, "ADD_FS_BUTTON_NAME", json.dumps(data))
     await cb.message.edit_text(f"Mode: <b>{mode}</b>\n\nButton name দাও:")
 
-@router.message(F.text)
+@router.message()
 async def fs_button_name(msg: Message):
     if not is_admin(msg.from_user.id): return
     state, temp = await get_state(msg.from_user.id)
@@ -320,7 +331,7 @@ async def store_start(cb: CallbackQuery):
     await set_state(cb.from_user.id, "STORE_FILE")
     await cb.message.edit_text("📦 <b>Store File</b>\n\nযেকোনো কিছু পাঠাও:", reply_markup=cancel_kb())
 
-@router.message(F.content_type.in_({"text","document","video","photo","audio","voice","sticker","animation"}))
+@router.message()
 async def store_receive(msg: Message):
     if not is_admin(msg.from_user.id): return
     state, _ = await get_state(msg.from_user.id)
@@ -336,6 +347,7 @@ async def store_receive(msg: Message):
     elif msg.sticker: file_id, unique_id, type_, name = msg.sticker.file_id, msg.sticker.file_unique_id, "sticker", "sticker.webp"
     elif msg.animation: file_id, unique_id, type_, name, size = msg.animation.file_id, msg.animation.file_unique_id, "animation", msg.animation.file_name or "gif.mp4", msg.animation.file_size
     elif msg.text: type_, caption, name = "text", msg.text, msg.text[:40]
+    
     if not type_: return await msg.answer("❌ Unsupported.")
 
     await add_file(file_id or "", unique_id or "", type_, name or "file", caption or "", size, mime or "")
