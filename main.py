@@ -15,7 +15,7 @@ from aiogram.types import (
 from aiogram.filters import Command, CommandStart, CommandObject
 from aiogram.exceptions import TelegramForbiddenError
 
-# ================= CONFIG (Config.py merged) =================
+# ================= CONFIG =================
 load_dotenv()
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 ADMIN_IDS = [int(x) for x in os.getenv("ADMIN_IDS", "").split(",") if x]
@@ -26,7 +26,7 @@ router = Router()
 
 def is_admin(uid): return uid in ADMIN_IDS
 
-# ================= DATABASE (database.py merged) =================
+# ================= DATABASE =================
 async def init_db():
     async with aiosqlite.connect(DB_PATH) as db:
         await db.executescript("""
@@ -114,7 +114,7 @@ async def clear_state(user_id):
         await db.execute("DELETE FROM user_states WHERE user_id=?", (user_id,))
         await db.commit()
 
-# ================= KEYBOARDS (keyboards.py merged) =================
+# ================= KEYBOARDS =================
 def admin_panel_kb():
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="📢 Add Force Sub", callback_data="admin:fs:add")],
@@ -204,7 +204,7 @@ async def cancel(cb: CallbackQuery):
     await clear_state(cb.from_user.id)
     await cb.message.edit_text("❌ Cancelled", reply_markup=admin_panel_kb())
 
-# --- Broadcast ---
+# ================= BROADCAST =================
 @router.callback_query(F.data == "admin:broadcast")
 async def broadcast_start(cb: CallbackQuery):
     if not is_admin(cb.from_user.id): return
@@ -236,14 +236,14 @@ async def broadcast_send(msg: Message, bot: Bot):
     await clear_state(msg.from_user.id)
     await status_msg.edit_text(f"✅ <b>Broadcast Finished!</b>\n\n👥 Total: {total}\n✅ Sent: {success}\n❌ Failed: {failed}", reply_markup=admin_panel_kb())
 
-# --- Add Force Sub ---
+# ================= FORCE SUB ADD (FIXED) =================
 @router.callback_query(F.data == "admin:fs:add")
 async def fs_add(cb: CallbackQuery):
     if not is_admin(cb.from_user.id): return
     await set_state(cb.from_user.id, "ADD_FS_WAITING_MSG")
     await cb.message.edit_text("📢 <b>Add Force Sub</b>\n\nChannel/GC থেকে <b>১টা message forward</b> করো bot-কে:\n(অথবা @username দাও)", reply_markup=cancel_kb())
 
-@router.message(F.forward_from_chat | F.text.regexp(r"^@\w+|^https://t\.me/"))
+@router.message(F.text.startswith("@") | F.text.startswith("https://t.me/") | F.forward_from_chat)
 async def fs_receive_chat(msg: Message, bot: Bot):
     if not is_admin(msg.from_user.id): return
     state, _ = await get_state(msg.from_user.id)
@@ -313,7 +313,7 @@ async def fs_list(cb: CallbackQuery):
     for ch in channels: text += f"• {ch[2]}\n  Mode: {ch[5]} | Button: {ch[6]} | Auto: {'✅' if ch[7] else '❌'}\n\n"
     await cb.message.edit_text(text, reply_markup=admin_panel_kb())
 
-# --- Store File ---
+# ================= STORE FILE =================
 @router.callback_query(F.data == "admin:store")
 async def store_start(cb: CallbackQuery):
     if not is_admin(cb.from_user.id): return
@@ -342,7 +342,7 @@ async def store_receive(msg: Message):
     await clear_state(msg.from_user.id)
     await msg.answer(f"✅ Stored!\n📝 {name}\nType: {type_}", reply_markup=admin_panel_kb())
 
-# --- Generate Link ---
+# ================= GENERATE LINK =================
 @router.callback_query(F.data == "admin:link:generate")
 async def link_gen(cb: CallbackQuery):
     if not is_admin(cb.from_user.id): return
