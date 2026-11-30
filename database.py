@@ -50,8 +50,29 @@ async def init_db():
             temp_data TEXT,
             updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         );
+
+        CREATE TABLE IF NOT EXISTS users (
+            user_id INTEGER PRIMARY KEY,
+            username TEXT,
+            joined_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
         """)
         await db.commit()
+
+# ---------- Users (For Broadcast) ----------
+async def add_user(user_id, username):
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute("""
+            INSERT OR IGNORE INTO users (user_id, username)
+            VALUES (?, ?)
+        """, (user_id, username))
+        await db.commit()
+
+async def get_all_users():
+    async with aiosqlite.connect(DB_PATH) as db:
+        async with db.execute("SELECT user_id FROM users") as cur:
+            rows = await cur.fetchall()
+            return [row[0] for row in rows]
 
 # ---------- Force Channels ----------
 async def add_force_channel(chat_id, type_, title, username, invite_link,
