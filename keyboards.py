@@ -6,6 +6,7 @@ def admin_panel_kb():
         [InlineKeyboardButton(text="📋 List Force Sub", callback_data="admin:fs:list")],
         [InlineKeyboardButton(text="📦 Store File", callback_data="admin:store")],
         [InlineKeyboardButton(text="🔗 Generate Link", callback_data="admin:link:generate")],
+        [InlineKeyboardButton(text="📨 Broadcast", callback_data="admin:broadcast")],
     ])
 
 def mode_select_kb(chat_id):
