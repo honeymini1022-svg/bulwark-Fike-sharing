@@ -7,6 +7,7 @@ from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.types import Message, CallbackQuery, ChatJoinRequest, InlineKeyboardMarkup, InlineKeyboardButton
 from aiogram.filters import Command, CommandStart, CommandObject
+from aiogram.exceptions import TelegramForbiddenError
 
 from config import BOT_TOKEN, ADMIN_IDS
 import database as db
@@ -14,7 +15,6 @@ from keyboards import (admin_panel_kb, mode_select_kb, auto_approve_kb,
                        cancel_kb, files_select_kb, copy_link_kb, force_sub_kb)
 
 logging.basicConfig(level=logging.INFO)
-
 router = Router()
 
 # ================= UTILS =================
@@ -79,6 +79,7 @@ async def cmd_admin(msg: Message):
 @router.callback_query(F.data == "admin:panel")
 async def back_panel(cb: CallbackQuery):
     if not is_admin(cb.from_user.id): return
+    await db.clear_state(cb.from_user.id) # Clear state on back
     await cb.message.edit_text("⚙️ <b>Admin Panel</b>", reply_markup=admin_panel_kb())
 
 @router.callback_query(F.data == "admin:cancel")
@@ -86,6 +87,50 @@ async def cancel(cb: CallbackQuery):
     if not is_admin(cb.from_user.id): return
     await db.clear_state(cb.from_user.id)
     await cb.message.edit_text("❌ Cancelled", reply_markup=admin_panel_kb())
+
+# --- Broadcast ---
+@router.callback_query(F.data == "admin:broadcast")
+async def broadcast_start(cb: CallbackQuery):
+    if not is_admin(cb.from_user.id): return
+    await db.set_state(cb.from_user.id, "BROADCAST")
+    await cb.message.edit_text(
+        "📨 <b>Broadcast</b>\n\nযে মেসেজটি সব ইউজারকে পাঠাতে চাও, সেটি এখানে পাঠাও (Text, Photo, Video যেকোনো কিছু):",
+        reply_markup=cancel_kb()
+    )
+
+@router.message(F.content_type.in_({"text", "photo", "video", "document"}))
+async def broadcast_send(msg: Message, bot: Bot):
+    if not is_admin(msg.from_user.id): return
+    state, _ = await db.get_state(msg.from_user.id)
+    if state != "BROADCAST": return
+
+    users = await db.get_all_users()
+    total = len(users)
+    if total == 0:
+        await db.clear_state(msg.from_user.id)
+        return await msg.answer("❌ কোনো ইউজার পাওয়া যায়নি।", reply_markup=admin_panel_kb())
+
+    status_msg = await msg.answer(f"⏳ Broadcasting started to {total} users...")
+    success, failed = 0, 0
+
+    for user_id in users:
+        try:
+            await msg.copy_to(chat_id=user_id)
+            success += 1
+        except TelegramForbiddenError:
+            failed += 1 # Bot blocked by user
+        except Exception:
+            failed += 1
+        await asyncio.sleep(0.05) # Flood wait avoid
+
+    await db.clear_state(msg.from_user.id)
+    await status_msg.edit_text(
+        f"✅ <b>Broadcast Finished!</b>\n\n"
+        f"👥 Total Users: {total}\n"
+        f"✅ Sent: {success}\n"
+        f"❌ Failed (Blocked): {failed}",
+        reply_markup=admin_panel_kb()
+    )
 
 # --- Add Force Sub ---
 @router.callback_query(F.data == "admin:fs:add")
@@ -104,7 +149,6 @@ async def fs_receive_chat(msg: Message, bot: Bot):
     if state != "ADD_FS_WAITING_MSG": return
 
     chat_id, chat_type, title, username, invite_link = None, None, None, None, None
-
     if msg.forward_from_chat:
         fc = msg.forward_from_chat
         chat_id = fc.id
@@ -248,16 +292,12 @@ async def store_receive(msg: Message):
     elif msg.text:
         type_ = "text"; caption = msg.text; name = msg.text[:40]
 
-    if not type_:
-        return await msg.answer("❌ Unsupported.")
+    if not type_: return await msg.answer("❌ Unsupported.")
 
     await db.add_file(file_id or "", unique_id or "", type_, name or "file",
                       caption or "", size, mime or "")
     await db.clear_state(msg.from_user.id)
-    await msg.answer(
-        f"✅ Stored!\n📝 {name}\nType: {type_}",
-        reply_markup=admin_panel_kb()
-    )
+    await msg.answer(f"✅ Stored!\n📝 {name}\nType: {type_}", reply_markup=admin_panel_kb())
 
 # --- Generate Link ---
 @router.callback_query(F.data == "admin:link:generate")
@@ -282,24 +322,30 @@ async def link_select(cb: CallbackQuery, bot: Bot):
     )
 
 # ================= USER PANEL =================
+async def handle_plain_start(msg: Message, bot: Bot):
+    await db.add_user(msg.from_user.id, msg.from_user.username or "") # Save user
+    missing = await check_force_sub(bot, msg.from_user.id)
+    if missing:
+        return await msg.answer(
+            "🔒 <b>Bot ব্যবহার করতে join করো:</b>",
+            reply_markup=force_sub_kb(missing)
+        )
+    await msg.answer("✅ <b>You are joined!</b>\n\nএখন bot ব্যবহার করতে পারবে।")
+
 @router.message(CommandStart(deep_link=True))
 async def start_deeplink(msg: Message, command: CommandObject, bot: Bot):
+    await db.add_user(msg.from_user.id, msg.from_user.username or "")
     args = command.args or ""
     if args.startswith("claim_"):
         token = args[6:]
         link = await db.get_claim_link(token)
-        if not link:
-            return await msg.answer("❌ Invalid link.")
+        if not link: return await msg.answer("❌ Invalid link.")
         file_row = await db.get_file(link[1])
-        if not file_row:
-            return await msg.answer("❌ File পাওয়া যায়নি।")
+        if not file_row: return await msg.answer("❌ File পাওয়া যায়নি।")
 
         missing = await check_force_sub(bot, msg.from_user.id)
         if missing:
-            return await msg.answer(
-                "🔒 <b>File পেতে join করো:</b>",
-                reply_markup=force_sub_kb(missing)
-            )
+            return await msg.answer("🔒 <b>File পেতে join করো:</b>", reply_markup=force_sub_kb(missing))
         
         if await db.has_claimed(token, msg.from_user.id):
             return await msg.answer("ℹ️ তুমি ইতিমধ্যে claim করেছ। File আবার দিচ্ছি...")
@@ -308,21 +354,11 @@ async def start_deeplink(msg: Message, command: CommandObject, bot: Bot):
         await db.log_claim(token, msg.from_user.id)
         await db.increment_claim(token)
         return
-
     await handle_plain_start(msg, bot)
 
 @router.message(CommandStart())
 async def start_plain(msg: Message, bot: Bot):
     await handle_plain_start(msg, bot)
-
-async def handle_plain_start(msg: Message, bot: Bot):
-    missing = await check_force_sub(bot, msg.from_user.id)
-    if missing:
-        return await msg.answer(
-            "🔒 <b>Bot ব্যবহার করতে join করো:</b>",
-            reply_markup=force_sub_kb(missing)
-        )
-    await msg.answer("✅ <b>You are joined!</b>\n\nএখন bot ব্যবহার করতে পারবে।")
 
 @router.callback_query(F.data == "user:verify")
 async def user_verify(cb: CallbackQuery, bot: Bot):
