@@ -17,7 +17,6 @@ from keyboards import (admin_panel_kb, mode_select_kb, auto_approve_kb,
 logging.basicConfig(level=logging.INFO)
 router = Router()
 
-# ================= UTILS =================
 def is_admin(uid): 
     return uid in ADMIN_IDS
 
@@ -52,7 +51,6 @@ async def deliver_file(bot: Bot, chat_id: int, file_row):
         return await bot.send_animation(chat_id, file_id, caption=name)
     return await bot.send_document(chat_id, file_id, caption=name)
 
-# ================= JOIN REQUEST =================
 @router.chat_join_request()
 async def join_request_handler(request: ChatJoinRequest, bot: Bot):
     chat_id = request.chat.id
@@ -69,7 +67,6 @@ async def join_request_handler(request: ChatJoinRequest, bot: Bot):
         except Exception as e:
             logging.error(f"Auto approve error: {e}")
 
-# ================= ADMIN PANEL =================
 @router.message(Command("admin"))
 async def cmd_admin(msg: Message):
     if not is_admin(msg.from_user.id):
@@ -79,7 +76,7 @@ async def cmd_admin(msg: Message):
 @router.callback_query(F.data == "admin:panel")
 async def back_panel(cb: CallbackQuery):
     if not is_admin(cb.from_user.id): return
-    await db.clear_state(cb.from_user.id) # Clear state on back
+    await db.clear_state(cb.from_user.id)
     await cb.message.edit_text("⚙️ <b>Admin Panel</b>", reply_markup=admin_panel_kb())
 
 @router.callback_query(F.data == "admin:cancel")
@@ -88,7 +85,6 @@ async def cancel(cb: CallbackQuery):
     await db.clear_state(cb.from_user.id)
     await cb.message.edit_text("❌ Cancelled", reply_markup=admin_panel_kb())
 
-# --- Broadcast ---
 @router.callback_query(F.data == "admin:broadcast")
 async def broadcast_start(cb: CallbackQuery):
     if not is_admin(cb.from_user.id): return
@@ -118,10 +114,10 @@ async def broadcast_send(msg: Message, bot: Bot):
             await msg.copy_to(chat_id=user_id)
             success += 1
         except TelegramForbiddenError:
-            failed += 1 # Bot blocked by user
+            failed += 1
         except Exception:
             failed += 1
-        await asyncio.sleep(0.05) # Flood wait avoid
+        await asyncio.sleep(0.05)
 
     await db.clear_state(msg.from_user.id)
     await status_msg.edit_text(
@@ -132,7 +128,6 @@ async def broadcast_send(msg: Message, bot: Bot):
         reply_markup=admin_panel_kb()
     )
 
-# --- Add Force Sub ---
 @router.callback_query(F.data == "admin:fs:add")
 async def fs_add(cb: CallbackQuery):
     if not is_admin(cb.from_user.id): return
@@ -231,7 +226,6 @@ async def fs_auto(cb: CallbackQuery):
         reply_markup=admin_panel_kb()
     )
 
-# --- List Force Sub ---
 @router.callback_query(F.data == "admin:fs:list")
 async def fs_list(cb: CallbackQuery):
     if not is_admin(cb.from_user.id): return
@@ -244,7 +238,6 @@ async def fs_list(cb: CallbackQuery):
         text += f"• {title}\n  Mode: {mode} | Button: {button_name} | Auto: {'✅' if auto_approve else '❌'}\n\n"
     await cb.message.edit_text(text, reply_markup=admin_panel_kb())
 
-# --- Store File ---
 @router.callback_query(F.data == "admin:store")
 async def store_start(cb: CallbackQuery):
     if not is_admin(cb.from_user.id): return
@@ -299,7 +292,6 @@ async def store_receive(msg: Message):
     await db.clear_state(msg.from_user.id)
     await msg.answer(f"✅ Stored!\n📝 {name}\nType: {type_}", reply_markup=admin_panel_kb())
 
-# --- Generate Link ---
 @router.callback_query(F.data == "admin:link:generate")
 async def link_gen(cb: CallbackQuery):
     if not is_admin(cb.from_user.id): return
@@ -321,9 +313,8 @@ async def link_select(cb: CallbackQuery, bot: Bot):
         reply_markup=copy_link_kb(link)
     )
 
-# ================= USER PANEL =================
 async def handle_plain_start(msg: Message, bot: Bot):
-    await db.add_user(msg.from_user.id, msg.from_user.username or "") # Save user
+    await db.add_user(msg.from_user.id, msg.from_user.username or "")
     missing = await check_force_sub(bot, msg.from_user.id)
     if missing:
         return await msg.answer(
@@ -367,7 +358,6 @@ async def user_verify(cb: CallbackQuery, bot: Bot):
         return await cb.answer("❌ এখনো join করনি!", show_alert=True)
     await cb.message.edit_text("✅ <b>You are joined!</b>\n\nএখন bot ব্যবহার করতে পারবে।")
 
-# ================= MAIN =================
 async def main():
     await db.init_db()
     bot = Bot(BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
